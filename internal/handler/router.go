@@ -54,7 +54,16 @@ func NewRouterWithCommandCode(ks *store.KeyStore, ms *store.ModelStore, client *
 	return newRouter(ks, ms, client, agClient, cgClient, zaiClient, kcClient, cpStore, cpClient, ccClient, compactorSvc, cavemanSvc, ponytailSvc, authSvc, usageSvc, staticFS...)
 }
 
+// NewRouterWithAliases wires every provider plus the model-alias (masking) store.
+func NewRouterWithAliases(ks *store.KeyStore, ms *store.ModelStore, client *opencode.Client, agClient *antigravity.Client, cgClient *chatgpt.Client, zaiClient *zai.Client, kcClient *kilocode.Client, cpStore *customprovider.Store, cpClient *customprovider.Client, ccClient *commandcode.Client, aliasStore *store.ModelAliasStore, compactorSvc *compactor.Service, cavemanSvc *caveman.Service, ponytailSvc *ponytail.Service, authSvc *auth.Service, usageSvc *usage.Service, staticFS ...fs.FS) http.Handler {
+	return newRouterWithAliases(ks, ms, client, agClient, cgClient, zaiClient, kcClient, cpStore, cpClient, ccClient, aliasStore, compactorSvc, cavemanSvc, ponytailSvc, authSvc, usageSvc, staticFS...)
+}
+
 func newRouter(ks *store.KeyStore, ms *store.ModelStore, client *opencode.Client, agClient *antigravity.Client, cgClient *chatgpt.Client, zaiClient *zai.Client, kcClient *kilocode.Client, cpStore *customprovider.Store, cpClient *customprovider.Client, ccClient *commandcode.Client, compactorSvc *compactor.Service, cavemanSvc *caveman.Service, ponytailSvc *ponytail.Service, authSvc *auth.Service, usageSvc *usage.Service, staticFS ...fs.FS) http.Handler {
+	return newRouterWithAliases(ks, ms, client, agClient, cgClient, zaiClient, kcClient, cpStore, cpClient, ccClient, nil, compactorSvc, cavemanSvc, ponytailSvc, authSvc, usageSvc, staticFS...)
+}
+
+func newRouterWithAliases(ks *store.KeyStore, ms *store.ModelStore, client *opencode.Client, agClient *antigravity.Client, cgClient *chatgpt.Client, zaiClient *zai.Client, kcClient *kilocode.Client, cpStore *customprovider.Store, cpClient *customprovider.Client, ccClient *commandcode.Client, aliasStore *store.ModelAliasStore, compactorSvc *compactor.Service, cavemanSvc *caveman.Service, ponytailSvc *ponytail.Service, authSvc *auth.Service, usageSvc *usage.Service, staticFS ...fs.FS) http.Handler {
 
 	mux := http.NewServeMux()
 
@@ -81,6 +90,9 @@ func newRouter(ks *store.KeyStore, ms *store.ModelStore, client *opencode.Client
 	compactH := NewCompactorHandler(compactorSvc)
 	usageH := NewUsageHandler(usageSvc)
 	compH.SetUsage(usageSvc)
+	if aliasStore != nil {
+		compH.SetModelAliases(aliasStore)
+	}
 	caveH := NewCavemanHandler(cavemanSvc)
 	ponyH := NewPonytailHandler(ponytailSvc)
 
@@ -137,6 +149,14 @@ func newRouter(ks *store.KeyStore, ms *store.ModelStore, client *opencode.Client
 	mux.HandleFunc("POST /messages/count_tokens", compH.AnthropicCountTokens)
 	mux.HandleFunc("GET /models", compH.Models)
 	mux.HandleFunc("GET /models/{id...}", compH.AnthropicModelGet)
+
+	// Model Aliases (masking: client asks for one name, router dispatches another)
+	if aliasStore != nil {
+		aliasH := NewModelAliasHandler(aliasStore, compH)
+		mux.HandleFunc("GET /api/aliases", aliasH.List)
+		mux.HandleFunc("PUT /api/aliases", aliasH.Set)
+		mux.HandleFunc("DELETE /api/aliases/{alias}", aliasH.Delete)
+	}
 
 	// Provider Model Management (Enable / Disable)
 	mux.HandleFunc("GET /api/providers/opencode/models", compH.ProviderModels)

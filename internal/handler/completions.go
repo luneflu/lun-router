@@ -38,6 +38,7 @@ type CompletionHandler struct {
 	ccClient         *commandcode.Client
 	customStore      *customprovider.Store
 	customClient     *customprovider.Client
+	aliasStore       *store.ModelAliasStore
 	compactorService *compactor.Service
 	cavemanService   *caveman.Service
 	ponytailService  *ponytail.Service
@@ -67,6 +68,11 @@ func (h *CompletionHandler) SetKiloCode(c *kilocode.Client) {
 // SetCommandCode attaches the Command Code provider client.
 func (h *CompletionHandler) SetCommandCode(c *commandcode.Client) {
 	h.ccClient = c
+}
+
+// SetModelAliases attaches the alias store. Optional: nil disables masking.
+func (h *CompletionHandler) SetModelAliases(s *store.ModelAliasStore) {
+	h.aliasStore = s
 }
 
 // SetCustomProviders attaches the custom provider store and client.
@@ -327,6 +333,8 @@ func (h *CompletionHandler) Models(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+
+	filtered = h.appendAliasModels(filtered)
 
 	// One catalog serves both dialects: OpenAI clients read object/data, while
 	// Anthropic clients (Claude Code and friends) need type/display_name/
@@ -1830,6 +1838,9 @@ func (h *CompletionHandler) ChatCompletions(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	requestedModel := model
+	// Model masking: an alias dispatches to its target while clients keep the
+	// alias name in usage logs.
+	model = h.resolveModelAlias(model)
 	modelProvider, bareModel, prefixed := h.splitProviderPrefix(model)
 	if prefixed {
 		model = bareModel

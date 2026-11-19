@@ -149,7 +149,12 @@ func main() {
 	ccClient := commandcode.NewClient(ccStore, dataDir)
 	ccClient.StartBackgroundSync(context.Background())
 
-	router := handler.NewRouterWithCommandCode(ks, ms, client, agClient, cgClient, zaiClient, kcClient, cpStore, cpClient, ccClient, compactorSvc, cavemanSvc, ponytailSvc, authSvc, usageSvc, distFS)
+	aliasStore, err := store.NewModelAliasStore(dataDir)
+	if err != nil {
+		log.Fatalf("Failed to initialize Model Alias Store: %v", err)
+	}
+
+	router := handler.NewRouterWithAliases(ks, ms, client, agClient, cgClient, zaiClient, kcClient, cpStore, cpClient, ccClient, aliasStore, compactorSvc, cavemanSvc, ponytailSvc, authSvc, usageSvc, distFS)
 
 	log.Printf("Lun Router Go backend running on :%s (opencode version: %s, data dir: %s)", port, vm.GetVersion(), dataDir)
 	if err := http.ListenAndServe(":"+port, router); err != nil {
