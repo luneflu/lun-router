@@ -22,6 +22,9 @@ type ModelItem struct {
 	ID                  string             `json:"id"`
 	Name                string             `json:"name,omitempty"`
 	Created             int64              `json:"created"`
+	Type                string             `json:"type,omitempty"`
+	DisplayName         string             `json:"display_name,omitempty"`
+	CreatedAt           string             `json:"created_at,omitempty"`
 	Object              string             `json:"object"`
 	OwnedBy             string             `json:"owned_by"`
 	Enabled             bool               `json:"enabled"`

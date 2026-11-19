@@ -328,10 +328,37 @@ func (h *CompletionHandler) Models(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// One catalog serves both dialects: OpenAI clients read object/data, while
+	// Anthropic clients (Claude Code and friends) need type/display_name/
+	// created_at per entry plus has_more/first_id/last_id.
+	var firstID, lastID string
+	for i := range filtered {
+		item := &filtered[i]
+		item.Type = "model"
+		item.DisplayName = item.Name
+		if item.DisplayName == "" {
+			item.DisplayName = item.ID
+		}
+		if item.CreatedAt == "" {
+			created := item.Created
+			if created == 0 {
+				created = time.Now().Unix()
+			}
+			item.CreatedAt = time.Unix(created, 0).UTC().Format(time.RFC3339)
+		}
+		if i == 0 {
+			firstID = item.ID
+		}
+		lastID = item.ID
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"object": "list",
-		"data":   filtered,
+		"object":   "list",
+		"data":     filtered,
+		"has_more": false,
+		"first_id": firstID,
+		"last_id":  lastID,
 	})
 }
 

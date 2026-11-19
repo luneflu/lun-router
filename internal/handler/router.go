@@ -127,6 +127,17 @@ func newRouter(ks *store.KeyStore, ms *store.ModelStore, client *opencode.Client
 	mux.HandleFunc("POST /v1/chat/completions", compH.ChatCompletions)
 	mux.HandleFunc("POST /api/chat/completions", compH.ChatCompletions)
 
+	// Anthropic Messages API (Claude Code and other Anthropic-native clients)
+	mux.HandleFunc("POST /v1/messages", compH.AnthropicMessages)
+	mux.HandleFunc("POST /v1/messages/count_tokens", compH.AnthropicCountTokens)
+	mux.HandleFunc("GET /v1/models/{id...}", compH.AnthropicModelGet)
+	// Clients that treat the configured base URL as the API root append the
+	// resource path directly, so /messages and /models must answer too.
+	mux.HandleFunc("POST /messages", compH.AnthropicMessages)
+	mux.HandleFunc("POST /messages/count_tokens", compH.AnthropicCountTokens)
+	mux.HandleFunc("GET /models", compH.Models)
+	mux.HandleFunc("GET /models/{id...}", compH.AnthropicModelGet)
+
 	// Provider Model Management (Enable / Disable)
 	mux.HandleFunc("GET /api/providers/opencode/models", compH.ProviderModels)
 	mux.HandleFunc("PUT /api/providers/opencode/models", compH.UpdateProviderModels)
@@ -400,7 +411,7 @@ func corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, x-api-key, anthropic-version, anthropic-beta")
 
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
