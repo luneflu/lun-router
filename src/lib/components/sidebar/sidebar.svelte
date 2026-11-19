@@ -184,6 +184,22 @@
 					<span>Usage</span>
 				</div>
 			</a>
+
+			<a
+				href="/aliases"
+				class={cn(
+					'flex items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition-colors',
+					activeView === 'aliases'
+						? 'bg-primary/10 font-semibold text-primary'
+						: 'text-muted-foreground hover:bg-muted hover:text-foreground'
+				)}
+				onclick={() => handleNavigate('aliases')}
+			>
+				<div class="flex items-center gap-2.5">
+					<TagIcon class="size-4" />
+					<span>Model Masks</span>
+				</div>
+			</a>
 		</div>
 
 		<!-- Providers Section -->
@@ -376,22 +392,6 @@
 							{customProvidersCount}
 						</Badge>
 					{/if}
-				</div>
-			</a>
-
-			<a
-				href="/aliases"
-				class={cn(
-					'flex items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition-colors',
-					activeView === 'aliases'
-						? 'bg-primary/10 font-semibold text-primary'
-						: 'text-muted-foreground hover:bg-muted hover:text-foreground'
-				)}
-				onclick={() => handleNavigate('aliases')}
-			>
-				<div class="flex items-center gap-2.5">
-					<TagIcon class="size-4" />
-					<span>Model Masks</span>
 				</div>
 			</a>
 		</div>
