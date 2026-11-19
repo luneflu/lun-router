@@ -10,6 +10,7 @@
 	import XIcon from '@lucide/svelte/icons/x';
 	import CodeIcon from '@lucide/svelte/icons/code';
 	import ServerIcon from '@lucide/svelte/icons/server';
+	import TagIcon from '@lucide/svelte/icons/tag';
 	import TerminalIcon from '@lucide/svelte/icons/terminal';
 	import { Button } from '$lib/components/ui/button';
 
@@ -24,7 +25,8 @@
 			| 'chatgpt'
 			| 'zai'
 			| 'token-saver'
-			| 'custom-providers';
+			| 'custom-providers'
+			| 'aliases';
 		onSelectView?: (
 			view:
 				| 'home'
@@ -37,6 +39,7 @@
 				| 'zai'
 				| 'token-saver'
 				| 'custom-providers'
+				| 'aliases'
 		) => void;
 		totalKeys: number;
 		enabledModels: number;
@@ -89,6 +92,7 @@
 			| 'zai'
 			| 'token-saver'
 			| 'custom-providers'
+			| 'aliases'
 	) {
 		onSelectView?.(view);
 		onCloseMobile();
@@ -372,6 +376,22 @@
 							{customProvidersCount}
 						</Badge>
 					{/if}
+				</div>
+			</a>
+
+			<a
+				href="/aliases"
+				class={cn(
+					'flex items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition-colors',
+					activeView === 'aliases'
+						? 'bg-primary/10 font-semibold text-primary'
+						: 'text-muted-foreground hover:bg-muted hover:text-foreground'
+				)}
+				onclick={() => handleNavigate('aliases')}
+			>
+				<div class="flex items-center gap-2.5">
+					<TagIcon class="size-4" />
+					<span>Model Masks</span>
 				</div>
 			</a>
 		</div>

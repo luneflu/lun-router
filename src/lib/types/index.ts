@@ -329,6 +329,12 @@ export interface CustomProvider {
 	updatedAt: string;
 }
 
+export interface ModelAlias {
+	alias: string;
+	target: string;
+	description?: string;
+}
+
 export interface CreateCustomProviderPayload {
 	name: string;
 	prefix: string;

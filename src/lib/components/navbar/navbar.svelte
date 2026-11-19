@@ -20,7 +20,8 @@
 			| 'chatgpt'
 			| 'zai'
 			| 'token-saver'
-			| 'custom-providers';
+			| 'custom-providers'
+			| 'aliases';
 		onToggleMobileMenu?: () => void;
 	}
 
@@ -77,6 +78,10 @@
 					<span class="text-muted-foreground">Providers</span>
 					<ChevronRightIcon class="size-3 text-muted-foreground/60" />
 					<span class="font-semibold text-foreground">Custom Providers</span>
+				{:else if activeView === 'aliases'}
+					<span class="text-muted-foreground">Routing</span>
+					<ChevronRightIcon class="size-3 text-muted-foreground/60" />
+					<span class="font-semibold text-foreground">Model Masks</span>
 				{:else if activeView === 'token-saver'}
 					<span class="text-muted-foreground">Optimization</span>
 					<ChevronRightIcon class="size-3 text-muted-foreground/60" />

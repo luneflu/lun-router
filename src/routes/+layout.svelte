@@ -37,6 +37,7 @@
 		| 'zai'
 		| 'token-saver'
 		| 'custom-providers'
+		| 'aliases'
 	>(
 		page.url.pathname.startsWith('/chatgpt')
 			? 'chatgpt'
@@ -50,13 +51,15 @@
 							? 'commandcode'
 							: page.url.pathname.startsWith('/custom-providers')
 								? 'custom-providers'
-								: page.url.pathname.startsWith('/opencode')
-									? 'opencode'
-									: page.url.pathname.startsWith('/token-saver')
-										? 'token-saver'
-										: page.url.pathname.startsWith('/usage')
-											? 'usage'
-											: 'home'
+								: page.url.pathname.startsWith('/aliases')
+									? 'aliases'
+									: page.url.pathname.startsWith('/opencode')
+										? 'opencode'
+										: page.url.pathname.startsWith('/token-saver')
+											? 'token-saver'
+											: page.url.pathname.startsWith('/usage')
+												? 'usage'
+												: 'home'
 	);
 
 	function loadData() {
