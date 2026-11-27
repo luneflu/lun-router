@@ -24,7 +24,7 @@ func NewKiloCodeHandler(client *kilocode.Client, ms *store.ModelStore) *KiloCode
 
 // GET /api/providers/kilocode/accounts
 func (h *KiloCodeHandler) ListAccounts(w http.ResponseWriter, r *http.Request) {
-	accounts := h.client.Store().List()
+	accounts := kilocode.SanitizedAccounts(h.client.Store().List())
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"accounts": accounts,
@@ -70,7 +70,7 @@ func (h *KiloCodeHandler) CreateAccount(w http.ResponseWriter, r *http.Request) 
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(acc)
+	_ = json.NewEncoder(w).Encode(acc.Sanitized())
 }
 
 // PUT /api/providers/kilocode/accounts/{id}
@@ -203,7 +203,7 @@ func (h *KiloCodeHandler) Poll(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"status":  "approved",
 			"success": true,
-			"account": acc,
+			"account": acc.Sanitized(),
 		})
 		return
 	}

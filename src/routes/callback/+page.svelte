@@ -20,6 +20,7 @@
 	onMount(async () => {
 		const search = new URLSearchParams(window.location.search);
 		const code = search.get('code');
+		const state = search.get('state') ?? '';
 		const error = search.get('error');
 		const errorDesc = search.get('error_description');
 
@@ -38,15 +39,17 @@
 		const callbackData = {
 			type: 'antigravity_oauth_callback',
 			code,
+			state,
 			url: window.location.href,
 			origin: window.location.origin
 		};
 
-		// 1. Post to opener if opened in a popup
+		// 1. Post to opener if opened in a popup. The target origin is pinned to
+		// this page so an untrusted opener cannot read the authorization code.
 		let handledByOpener = false;
 		if (window.opener && !window.opener.closed) {
 			try {
-				window.opener.postMessage(callbackData, '*');
+				window.opener.postMessage(callbackData, window.location.origin);
 				handledByOpener = true;
 			} catch (e) {
 				console.log('postMessage failed:', e);
@@ -80,7 +83,7 @@
 		// If user navigated directly in same tab, complete account connection right here
 		try {
 			const redirectUri = `${window.location.origin}/callback`;
-			await createAntigravityAccount({ code, redirectUri });
+			await createAntigravityAccount({ code, redirectUri, state });
 			status = 'success';
 			toast.success('Account Connected', 'Google Antigravity account added');
 			setTimeout(() => {

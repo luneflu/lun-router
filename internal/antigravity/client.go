@@ -1180,14 +1180,16 @@ func (c *Client) executeChatWithAccount(ctx context.Context, acc *Account, body 
 	// quota cache by isExhaustedLocked: remainingPercentage 0 with a future resetAt.
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		log.Printf("[antigravity] %s request error: %v | payload: %s", cleanModel, err, string(payloadBytes))
+		log.Printf("[antigravity] %s request error: %v", cleanModel, err)
 		return nil, err
 	}
 	if resp != nil && resp.StatusCode != 200 {
 		respBody, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		resp.Body = io.NopCloser(bytes.NewReader(respBody))
-		log.Printf("[antigravity] %s HTTP %d: %s | payload: %s", cleanModel, resp.StatusCode, string(respBody), string(payloadBytes))
+		// Upstream error text only: the request payload carries the user's prompt
+		// and conversation, which must never be written to server logs.
+		log.Printf("[antigravity] %s HTTP %d: %s", cleanModel, resp.StatusCode, string(respBody))
 	}
 	return resp, nil
 }

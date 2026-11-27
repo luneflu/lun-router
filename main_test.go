@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
 	"regexp"
@@ -46,7 +47,9 @@ func TestAPIKeysWorkflow(t *testing.T) {
 		t.Fatalf("NewModelStore: %v", err)
 	}
 
-	server := httptest.NewServer(handler.NewRouter(ks, ms, nil, nil, nil, nil, nil, nil, nil))
+	authSvc := newTestAuthService(t)
+	server := httptest.NewServer(handler.NewRouter(ks, ms, nil, nil, nil, nil, nil, authSvc, nil))
+	loginTestClient(t, server)
 	defer server.Close()
 
 	client := server.Client()
@@ -218,15 +221,18 @@ func TestOpenCodeCompletionsAndHeaders(t *testing.T) {
 
 	ms, _ := store.NewModelStore(tempDir)
 	mockClient := opencode.NewClient(mockUpstream.URL, nil)
-	routerServer := httptest.NewServer(handler.NewRouter(ks, ms, mockClient, nil, nil, nil, nil, nil, nil))
+	authSvc := newTestAuthService(t)
+	routerServer := httptest.NewServer(handler.NewRouter(ks, ms, mockClient, nil, nil, nil, nil, authSvc, nil))
+	loginTestClient(t, routerServer)
 	defer routerServer.Close()
 
 	client := routerServer.Client()
 
-	// 1. Test Unauthorized request (missing key)
+	// 1. Test Unauthorized request (missing key). Use a jar-less client so the
+	// dashboard session installed above does not authenticate this probe.
 	unauthReq, _ := http.NewRequest("POST", routerServer.URL+"/v1/chat/completions", bytes.NewReader([]byte(`{}`)))
 	unauthReq.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(unauthReq)
+	resp, err := (&http.Client{}).Do(unauthReq)
 	if err != nil {
 		t.Fatalf("unauth req: %v", err)
 	}
@@ -360,7 +366,9 @@ func TestOpenCodeLiveCompletion(t *testing.T) {
 	key, _ := ks.Create("Live Test Key", "sk-live-key")
 
 	ms, _ := store.NewModelStore(tempDir)
-	server := httptest.NewServer(handler.NewRouter(ks, ms, nil, nil, nil, nil, nil, nil, nil))
+	authSvc := newTestAuthService(t)
+	server := httptest.NewServer(handler.NewRouter(ks, ms, nil, nil, nil, nil, nil, authSvc, nil))
+	loginTestClient(t, server)
 	defer server.Close()
 
 	payload := map[string]any{
@@ -461,7 +469,9 @@ func TestOpenCodeModelEnableDisable(t *testing.T) {
 	ms, _ := store.NewModelStore(tempDir)
 	key, _ := ks.Create("Admin Key", "sk-test-admin-key")
 
-	server := httptest.NewServer(handler.NewRouter(ks, ms, nil, nil, nil, nil, nil, nil, nil))
+	authSvc := newTestAuthService(t)
+	server := httptest.NewServer(handler.NewRouter(ks, ms, nil, nil, nil, nil, nil, authSvc, nil))
+	loginTestClient(t, server)
 	defer server.Close()
 
 	client := server.Client()
@@ -619,8 +629,10 @@ func TestOpenCodeRateLimitDoesNotRotateSession(t *testing.T) {
 	key, _ := ks.Create("Rate Limit Test Key", "sk-ratelimit-key-1")
 
 	client := opencode.NewClient(mockUpstream.URL, nil)
-	router := handler.NewRouter(ks, ms, client, nil, nil, nil, nil, nil, nil)
+	authSvc := newTestAuthService(t)
+	router := handler.NewRouter(ks, ms, client, nil, nil, nil, nil, authSvc, nil)
 	server := httptest.NewServer(router)
+	loginTestClient(t, server)
 	defer server.Close()
 
 	send := func() int {
@@ -696,8 +708,10 @@ func TestOpenCodeModelTestPing(t *testing.T) {
 	ms, _ := store.NewModelStore(tempDir)
 	client := opencode.NewClient(mockUpstream.URL, nil)
 
-	router := handler.NewRouter(ks, ms, client, nil, nil, nil, nil, nil, nil)
+	authSvc := newTestAuthService(t)
+	router := handler.NewRouter(ks, ms, client, nil, nil, nil, nil, authSvc, nil)
 	server := httptest.NewServer(router)
+	loginTestClient(t, server)
 	defer server.Close()
 
 	// 1. Ping enabled model
@@ -796,8 +810,10 @@ func TestOpenCodeVersionManager(t *testing.T) {
 	ks, _ := store.NewKeyStore(tempDir)
 	ms, _ := store.NewModelStore(tempDir)
 	client := opencode.NewClient("", vm2)
-	router := handler.NewRouter(ks, ms, client, nil, nil, nil, nil, nil, nil)
+	authSvc := newTestAuthService(t)
+	router := handler.NewRouter(ks, ms, client, nil, nil, nil, nil, authSvc, nil)
 	server := httptest.NewServer(router)
+	loginTestClient(t, server)
 	defer server.Close()
 
 	resp, err := server.Client().Get(server.URL + "/api/providers/opencode/models")
@@ -826,8 +842,10 @@ func TestSPAStaticServing(t *testing.T) {
 		},
 	}
 
-	router := handler.NewRouter(nil, nil, nil, nil, nil, nil, nil, nil, nil, mockFS)
+	authSvc := newTestAuthService(t)
+	router := handler.NewRouter(nil, nil, nil, nil, nil, nil, nil, authSvc, nil, mockFS)
 	server := httptest.NewServer(router)
+	loginTestClient(t, server)
 	defer server.Close()
 
 	client := server.Client()
@@ -966,8 +984,10 @@ func TestResponsesStreamTranslation(t *testing.T) {
 	defer upstream.Close()
 
 	client := opencode.NewClient(upstream.URL, nil)
-	router := handler.NewRouter(nil, nil, client, nil, nil, nil, nil, nil, nil)
+	authSvc := newTestAuthService(t)
+	router := handler.NewRouter(nil, nil, client, nil, nil, nil, nil, authSvc, nil)
 	server := httptest.NewServer(router)
+	loginTestClient(t, server)
 	defer server.Close()
 
 	reqBody := `{"model":"muse-spark-1.3-contributor-free","messages":[{"role":"user","content":"hi"}],"stream":true}`
@@ -1034,8 +1054,10 @@ func TestAntigravityAccountsAndProvider(t *testing.T) {
 	agStore, _ := antigravity.NewAccountStore(tempDir)
 	agClient := antigravity.NewClient(agStore)
 
-	router := handler.NewRouter(ks, ms, nil, agClient, nil, nil, nil, nil, nil)
+	authSvc := newTestAuthService(t)
+	router := handler.NewRouter(ks, ms, nil, agClient, nil, nil, nil, authSvc, nil)
 	server := httptest.NewServer(router)
+	loginTestClient(t, server)
 	defer server.Close()
 
 	client := server.Client()
@@ -1181,8 +1203,10 @@ func TestAntigravityQuotaTracker(t *testing.T) {
 	agStore, _ := antigravity.NewAccountStore(tempDir)
 	agClient := antigravity.NewClient(agStore)
 
-	router := handler.NewRouter(ks, ms, nil, agClient, nil, nil, nil, nil, nil)
+	authSvc := newTestAuthService(t)
+	router := handler.NewRouter(ks, ms, nil, agClient, nil, nil, nil, authSvc, nil)
 	server := httptest.NewServer(router)
+	loginTestClient(t, server)
 	defer server.Close()
 
 	client := server.Client()
@@ -1254,8 +1278,10 @@ func TestCompactorWorkflow(t *testing.T) {
 		t.Fatalf("NewService: %v", err)
 	}
 
-	router := handler.NewRouter(ks, ms, nil, nil, compactorSvc, nil, nil, nil, nil)
+	authSvc := newTestAuthService(t)
+	router := handler.NewRouter(ks, ms, nil, nil, compactorSvc, nil, nil, authSvc, nil)
 	server := httptest.NewServer(router)
+	loginTestClient(t, server)
 	defer server.Close()
 
 	client := server.Client()
@@ -1360,8 +1386,10 @@ func TestUsageEndpoint(t *testing.T) {
 	usageSvc.Record(usage.Event{KeyID: "k1", KeyName: "laptop", Provider: "opencode", Model: "big-pickle", Status: 200, In: 100, Out: 20, Ms: 500})
 	usageSvc.Record(usage.Event{KeyID: "k2", KeyName: "ci", Provider: "antigravity", Model: "gemini-3.8-flash", Status: 502, Err: "upstream_error"})
 
-	router := handler.NewRouter(ks, ms, nil, nil, nil, nil, nil, nil, usageSvc)
+	authSvc := newTestAuthService(t)
+	router := handler.NewRouter(ks, ms, nil, nil, nil, nil, nil, authSvc, usageSvc)
 	server := httptest.NewServer(router)
+	loginTestClient(t, server)
 	defer server.Close()
 
 	resp, err := server.Client().Get(server.URL + "/api/usage?days=1")
@@ -1440,8 +1468,10 @@ func TestCavemanWorkflow(t *testing.T) {
 		t.Fatalf("NewService: %v", err)
 	}
 
-	router := handler.NewRouter(ks, ms, nil, nil, nil, cavemanSvc, nil, nil, nil)
+	authSvc := newTestAuthService(t)
+	router := handler.NewRouter(ks, ms, nil, nil, nil, cavemanSvc, nil, authSvc, nil)
 	server := httptest.NewServer(router)
+	loginTestClient(t, server)
 	defer server.Close()
 
 	client := server.Client()
@@ -1527,8 +1557,10 @@ func TestPonytailWorkflow(t *testing.T) {
 		t.Fatalf("NewService: %v", err)
 	}
 
-	router := handler.NewRouter(ks, ms, nil, nil, nil, nil, ponytailSvc, nil, nil)
+	authSvc := newTestAuthService(t)
+	router := handler.NewRouter(ks, ms, nil, nil, nil, nil, ponytailSvc, authSvc, nil)
 	server := httptest.NewServer(router)
+	loginTestClient(t, server)
 	defer server.Close()
 
 	client := server.Client()
@@ -1630,8 +1662,10 @@ func TestDynamicModelSync(t *testing.T) {
 	mm := opencode.NewModelManager(tempDir, ocClient, time.Hour)
 	ocClient.SetModelManager(mm)
 
-	router := handler.NewRouter(ks, ms, ocClient, agClient, nil, nil, nil, nil, nil)
+	authSvc := newTestAuthService(t)
+	router := handler.NewRouter(ks, ms, ocClient, agClient, nil, nil, nil, authSvc, nil)
 	server := httptest.NewServer(router)
+	loginTestClient(t, server)
 	defer server.Close()
 
 	client := server.Client()
@@ -1751,8 +1785,25 @@ func TestPasswordAuthWorkflow(t *testing.T) {
 	_ = json.NewDecoder(resp.Body).Decode(&setupRes)
 	resp.Body.Close()
 
-	if !setupRes.Success || len(setupRes.Token) != 64 {
-		t.Fatalf("expected 64-char session token on setup, got %s", setupRes.Token)
+	if !setupRes.Success {
+		t.Fatalf("expected success on setup, got %+v", setupRes)
+	}
+	// The session must arrive as an HttpOnly cookie, never as a body field that
+	// any injected script could read.
+	if setupRes.Token != "" {
+		t.Fatalf("setup response must not echo a session token, got %q", setupRes.Token)
+	}
+	var sessionCookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == "lun_session" {
+			sessionCookie = c
+		}
+	}
+	if sessionCookie == nil || len(sessionCookie.Value) != 64 {
+		t.Fatalf("expected 64-char lun_session cookie on setup")
+	}
+	if !sessionCookie.HttpOnly {
+		t.Fatalf("session cookie must be HttpOnly")
 	}
 
 	// Check disk file: verify it is bcrypt hashed, not plaintext
@@ -1812,24 +1863,30 @@ func TestPasswordAuthWorkflow(t *testing.T) {
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&loginRes)
 
-	// Check Set-Cookie header
+	// Check Set-Cookie header. The token rides only in the HttpOnly cookie.
 	cookies := resp.Cookies()
-	var sessionCookie *http.Cookie
+	var loginCookie *http.Cookie
 	for _, c := range cookies {
 		if c.Name == "lun_session" {
-			sessionCookie = c
+			loginCookie = c
 			break
 		}
 	}
 	resp.Body.Close()
 
-	if sessionCookie == nil || sessionCookie.Value != loginRes.Token {
-		t.Fatalf("expected lun_session cookie with token value, got %+v", sessionCookie)
+	if loginRes.Token != "" {
+		t.Fatalf("login response must not echo a session token, got %q", loginRes.Token)
+	}
+	if loginCookie == nil || len(loginCookie.Value) != 64 {
+		t.Fatalf("expected 64-char lun_session cookie, got %+v", loginCookie)
+	}
+	if !loginCookie.HttpOnly {
+		t.Fatalf("session cookie must be HttpOnly")
 	}
 
 	// 9. Authenticated request using Cookie header to /api/keys succeeds
 	req, _ := http.NewRequest("GET", server.URL+"/api/keys", nil)
-	req.AddCookie(sessionCookie)
+	req.AddCookie(loginCookie)
 	keysResp2, err := unauthClient.Do(req)
 	if err != nil || keysResp2.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 OK with session cookie, got %d", keysResp2.StatusCode)
@@ -1838,7 +1895,7 @@ func TestPasswordAuthWorkflow(t *testing.T) {
 
 	// 10. Authenticated request using Authorization: Bearer <token> succeeds
 	req2, _ := http.NewRequest("GET", server.URL+"/api/keys", nil)
-	req2.Header.Set("Authorization", "Bearer "+loginRes.Token)
+	req2.Header.Set("Authorization", "Bearer "+loginCookie.Value)
 	keysResp3, err := unauthClient.Do(req2)
 	if err != nil || keysResp3.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 OK with Bearer session token, got %d", keysResp3.StatusCode)
@@ -1847,7 +1904,7 @@ func TestPasswordAuthWorkflow(t *testing.T) {
 
 	// 11. Logout revokes session
 	logoutReq, _ := http.NewRequest("POST", server.URL+"/api/auth/logout", nil)
-	logoutReq.AddCookie(sessionCookie)
+	logoutReq.AddCookie(loginCookie)
 	logoutResp, err := unauthClient.Do(logoutReq)
 	if err != nil || logoutResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 OK on logout, got %d", logoutResp.StatusCode)
@@ -1874,8 +1931,10 @@ func TestKiloCodeIntegration(t *testing.T) {
 	kcStore, _ := kilocode.NewAccountStore(tempDir)
 	kcClient := kilocode.NewClient(kcStore, tempDir)
 
-	router := handler.NewRouterWithAllProviders(ks, ms, nil, nil, nil, nil, kcClient, nil, nil, nil, nil, nil)
+	authSvc := newTestAuthService(t)
+	router := handler.NewRouterWithAllProviders(ks, ms, nil, nil, nil, nil, kcClient, nil, nil, nil, authSvc, nil)
 	server := httptest.NewServer(router)
+	loginTestClient(t, server)
 	defer server.Close()
 
 	client := server.Client()
@@ -1945,4 +2004,42 @@ func TestKiloCodeIntegration(t *testing.T) {
 		t.Errorf("expected 200 OK for /api/providers/kilo/free-models, got %v", resp)
 	}
 	resp.Body.Close()
+}
+
+// newTestAuthService returns an auth service with a configured password. Handler
+// integration tests treat the router as an already-set-up install.
+func newTestAuthService(t *testing.T) *auth.Service {
+	t.Helper()
+	svc, err := auth.NewService(t.TempDir())
+	if err != nil {
+		t.Fatalf("auth service: %v", err)
+	}
+	if err := svc.SetupPassword("test-password-123"); err != nil {
+		t.Fatalf("setup password: %v", err)
+	}
+	return svc
+}
+
+// loginTestClient signs the test server client in. httptest hands out one shared
+// *http.Client per server, so installing a jar here authenticates every later
+// request made through server.Client().
+func loginTestClient(t *testing.T, server *httptest.Server) {
+	t.Helper()
+	if server.Client().Jar == nil {
+		jar, err := cookiejar.New(nil)
+		if err != nil {
+			t.Fatalf("cookie jar: %v", err)
+		}
+		server.Client().Jar = jar
+	}
+	body := bytes.NewReader([]byte(`{"password":"test-password-123"}`))
+	resp, err := server.Client().Post(server.URL+"/api/auth/login", "application/json", body)
+	if err != nil {
+		t.Fatalf("test login: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		t.Fatalf("test login: status %d body %s", resp.StatusCode, raw)
+	}
 }

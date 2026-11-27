@@ -7,6 +7,7 @@ export interface CreateAccountPayload {
 	refreshToken?: string;
 	code?: string;
 	redirectUri?: string;
+	state?: string;
 }
 
 export function getAntigravityClientId(): string {
@@ -28,16 +29,18 @@ export const ANTIGRAVITY_SCOPES = [
 	'https://www.googleapis.com/auth/experimentsandconfigs'
 ];
 
-export function buildClientOAuthUrl(redirectUri?: string): string {
+// The fallback URL is only used to render a link before the backend answers.
+// Exchanges must use the state issued by /oauth/auth-url, so this fallback can
+// never complete a sign-in on its own.
+export function buildClientOAuthUrl(redirectUri?: string, state?: string): string {
 	const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:20128';
 	const uri = redirectUri || `${origin}/callback`;
-	const state = Math.random().toString(36).substring(2);
 	const params = new URLSearchParams({
 		client_id: getAntigravityClientId(),
 		response_type: 'code',
 		redirect_uri: uri,
 		scope: ANTIGRAVITY_SCOPES.join(' '),
-		state,
+		state: state || '',
 		access_type: 'offline',
 		prompt: 'consent'
 	});
@@ -108,7 +111,7 @@ export async function refreshAntigravityAccount(
 
 export async function getAntigravityOAuthUrl(
 	redirectUri?: string
-): Promise<{ authUrl: string; clientId: string; redirectUri?: string }> {
+): Promise<{ authUrl: string; clientId: string; redirectUri?: string; state?: string }> {
 	try {
 		const q = redirectUri ? `?redirect_uri=${encodeURIComponent(redirectUri)}` : '';
 		const res = await fetch(`/api/providers/antigravity/oauth/auth-url${q}`);

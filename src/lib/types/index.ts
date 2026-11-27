@@ -52,28 +52,32 @@ export interface AntigravityAccount {
 	id: string;
 	email: string;
 	projectId: string;
-	accessToken?: string;
-	refreshToken?: string;
 	expiresAt?: string;
 	isActive: boolean;
 	createdAt: string;
+	/** Credentials never leave the server; these describe what is stored. */
+	hasAccessToken?: boolean;
+	hasRefreshToken?: boolean;
+	tokenPreview?: string;
 }
 
 export interface KilocodeAccount {
 	id: string;
 	email: string;
 	orgId?: string;
-	accessToken?: string;
 	isActive: boolean;
 	createdAt: string;
+	hasAccessToken?: boolean;
+	tokenPreview?: string;
 }
 
 export interface CommandCodeAccount {
 	id: string;
 	name?: string;
-	apiKey?: string;
 	isActive: boolean;
 	createdAt: string;
+	hasApiKey?: boolean;
+	apiKeyPreview?: string;
 }
 
 export interface OpenCodeAccount {

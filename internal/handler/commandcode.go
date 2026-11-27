@@ -21,7 +21,7 @@ func NewCommandCodeHandler(client *commandcode.Client, ms *store.ModelStore) *Co
 
 // GET /api/providers/commandcode/accounts
 func (h *CommandCodeHandler) ListAccounts(w http.ResponseWriter, r *http.Request) {
-	accounts := h.client.Store().List()
+	accounts := commandcode.SanitizedAccounts(h.client.Store().List())
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"accounts": accounts,
@@ -58,7 +58,7 @@ func (h *CommandCodeHandler) CreateAccount(w http.ResponseWriter, r *http.Reques
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(acc)
+	_ = json.NewEncoder(w).Encode(acc.Sanitized())
 }
 
 // PUT /api/providers/commandcode/accounts/{id}

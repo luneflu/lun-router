@@ -91,7 +91,7 @@ func (s *Store) saveLocked() error {
 	}
 
 	tmpFile := s.filePath + ".tmp"
-	if err := os.WriteFile(tmpFile, data, 0644); err != nil {
+	if err := os.WriteFile(tmpFile, data, 0600); err != nil {
 		return err
 	}
 	return os.Rename(tmpFile, s.filePath)

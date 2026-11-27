@@ -1,6 +1,10 @@
 package kilocode
 
-import "time"
+import (
+	"time"
+
+	"lun-router/internal/model"
+)
 
 // Account represents a connected Kilo Code account.
 type Account struct {
@@ -10,6 +14,32 @@ type Account struct {
 	AccessToken string    `json:"accessToken,omitempty"`
 	IsActive    bool      `json:"isActive"`
 	CreatedAt   time.Time `json:"createdAt"`
+
+	// Populated only by Sanitized().
+	HasAccessToken bool   `json:"hasAccessToken,omitempty"`
+	TokenPreview   string `json:"tokenPreview,omitempty"`
+}
+
+// Sanitized returns a copy that is safe to serialize to a browser.
+func (a Account) Sanitized() Account {
+	return Account{
+		ID:             a.ID,
+		Email:          a.Email,
+		OrgID:          a.OrgID,
+		IsActive:       a.IsActive,
+		CreatedAt:      a.CreatedAt,
+		HasAccessToken: a.AccessToken != "",
+		TokenPreview:   model.MaskSecret(a.AccessToken),
+	}
+}
+
+// SanitizedAccounts maps Sanitized over a slice.
+func SanitizedAccounts(accounts []Account) []Account {
+	out := make([]Account, len(accounts))
+	for i, a := range accounts {
+		out[i] = a.Sanitized()
+	}
+	return out
 }
 
 // DeviceCodeResponse represents the response when initiating device authorization.

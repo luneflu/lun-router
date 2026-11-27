@@ -1771,36 +1771,23 @@ func (h *CompletionHandler) fetchAllModels(r *http.Request) []ModelItem {
 }
 
 func (h *CompletionHandler) ChatCompletions(w http.ResponseWriter, r *http.Request) {
-	// 1. Authenticate with router API key
-	isInternalAPI := strings.HasPrefix(r.URL.Path, "/api/chat/completions")
+	// The auth middleware has already authenticated this request with either a
+	// live router API key or a dashboard session. Re-validate any presented key
+	// so that a deactivated or forged key can never dispatch to a provider.
+	sessionAuthenticated := authKindFrom(r) == authKindSession
 
 	var keyID, keyName string
 
-	authHeader := r.Header.Get("Authorization")
-	token := strings.TrimPrefix(authHeader, "Bearer ")
-	if token == "" || token == authHeader {
-		token = r.URL.Query().Get("key")
+	token := apiKeyFromRequest(r)
+	if token == "" {
+		token = strings.TrimSpace(r.URL.Query().Get("key"))
 	}
 
-	if token == "" {
-		if !isInternalAPI {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusUnauthorized)
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"error": map[string]string{
-					"message": "Missing API key. Provide Authorization: Bearer <key>",
-					"type":    "authentication_error",
-				},
-			})
-			return
-		}
-		token = "web-ui-test"
-	} else {
+	if token != "" {
 		key, ok := h.store.FindByKey(token)
-		if ok {
+		if ok && key.IsActive {
 			keyID, keyName = key.ID, key.Name
-		}
-		if (!ok || !key.IsActive) && !isInternalAPI {
+		} else if !sessionAuthenticated {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -1811,6 +1798,16 @@ func (h *CompletionHandler) ChatCompletions(w http.ResponseWriter, r *http.Reque
 			})
 			return
 		}
+	} else if !sessionAuthenticated {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"error": map[string]string{
+				"message": "Missing API key. Provide Authorization: Bearer <key>",
+				"type":    "authentication_error",
+			},
+		})
+		return
 	}
 
 	// 2. Decode incoming request body

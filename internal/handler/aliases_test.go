@@ -21,8 +21,9 @@ func newAliasTestRouter(t *testing.T) (http.Handler, *store.ModelAliasStore, str
 	if err != nil {
 		t.Fatalf("alias store: %v", err)
 	}
-	router := NewRouterWithAliases(ks, ms, nil, nil, nil, nil, nil, cpStore, customprovider.NewClient(), nil, aliasStore, nil, nil, nil, nil, nil)
-	return router, aliasStore, ks.List()[0].Key
+	authSvc, sessionToken := newTestAuthService(t)
+	inner := NewRouterWithAliases(ks, ms, nil, nil, nil, nil, nil, cpStore, customprovider.NewClient(), nil, aliasStore, nil, nil, nil, authSvc, nil)
+	return withDashboardSession(inner, sessionToken), aliasStore, ks.List()[0].Key
 }
 
 func TestModelAliasDispatchesToTarget(t *testing.T) {

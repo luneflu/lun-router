@@ -38,9 +38,9 @@ func NewKeyStore(dataDir string) (*KeyStore, error) {
 		return nil, fmt.Errorf("machine id: %w", err)
 	}
 
-	secret := os.Getenv("API_KEY_SECRET")
-	if secret == "" {
-		secret = "endpoint-proxy-api-key-secret"
+	secret, err := getOrCreateSecret(dataDir)
+	if err != nil {
+		return nil, fmt.Errorf("api key secret: %w", err)
 	}
 
 	ks := &KeyStore{
@@ -200,13 +200,41 @@ func (ks *KeyStore) Delete(id string) (bool, error) {
 	return false, nil
 }
 
+// keyIDLength is the random portion of a generated key. 16 alphanumerics is
+// ~82 bits, which puts online guessing far out of reach; the old 6 characters
+// were only ~31 bits and the HMAC tail added no secrecy.
+const keyIDLength = 16
+
 // 9router key format: sk-{machineId}-{keyId}-{crc}
 func generate9RouterKey(machineID, secret string) string {
-	keyID := generateRandomAlphaNum(6)
+	keyID := generateRandomAlphaNum(keyIDLength)
 	h := hmac.New(sha256.New, []byte(secret))
 	h.Write([]byte(machineID + keyID))
 	crc := hex.EncodeToString(h.Sum(nil))[:8]
 	return fmt.Sprintf("sk-%s-%s-%s", machineID, keyID, crc)
+}
+
+// getOrCreateSecret resolves the HMAC secret used for generated keys. A
+// deployment-wide default would let anyone who reads the source forge the
+// checksum, so when API_KEY_SECRET is unset a per-install secret is generated
+// once and stored with owner-only permissions.
+func getOrCreateSecret(dataDir string) (string, error) {
+	if env := strings.TrimSpace(os.Getenv("API_KEY_SECRET")); env != "" {
+		return env, nil
+	}
+
+	secretPath := filepath.Join(dataDir, "api-key-secret")
+	if data, err := os.ReadFile(secretPath); err == nil {
+		if existing := strings.TrimSpace(string(data)); existing != "" {
+			return existing, nil
+		}
+	}
+
+	secret := generateRandomHex(32)
+	if err := os.WriteFile(secretPath, []byte(secret), 0600); err != nil {
+		return "", fmt.Errorf("write key secret: %w", err)
+	}
+	return secret, nil
 }
 
 func getOrCreateMachineID(dataDir string) (string, error) {

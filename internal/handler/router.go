@@ -1,12 +1,14 @@
 package handler
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
@@ -286,7 +288,7 @@ func newRouterWithAliases(ks *store.KeyStore, ms *store.ModelStore, client *open
 		mux.Handle("/", spaHandler(staticFS[0]))
 	}
 
-	return corsMiddleware(apiRequestLogger(authMiddleware(authSvc, mux)))
+	return corsMiddleware(apiRequestLogger(hostGuard(authMiddleware(authSvc, ks, mux))))
 }
 
 // apiRequestLogger records inbound API traffic when LUN_DEBUG_REQUESTS=1.
@@ -299,65 +301,182 @@ func apiRequestLogger(next http.Handler) http.Handler {
 			return
 		}
 
-		var bodyPreview string
-		if r.Body != nil {
-			raw, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-			r.Body = io.NopCloser(bytes.NewReader(raw))
-			preview := raw
-			if len(preview) > 400 {
-				preview = preview[:400]
-			}
-			bodyPreview = string(preview)
-		}
-
+		// Never log bodies or credentials: prompts and pasted keys end up in both.
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-		fmt.Fprintf(os.Stderr, "[req] %s %s ua=%q auth=%v body=%s\n",
-			r.Method, r.URL.Path, r.Header.Get("User-Agent"), r.Header.Get("Authorization") != "", bodyPreview)
+		fmt.Fprintf(os.Stderr, "[req] %s %s ua=%q auth=%v bytes=%d\n",
+			r.Method, r.URL.Path, r.Header.Get("User-Agent"),
+			r.Header.Get("Authorization") != "" || r.Header.Get("x-api-key") != "",
+			r.ContentLength)
 		next.ServeHTTP(rec, r)
 		fmt.Fprintf(os.Stderr, "[req] %s %s -> %d\n", r.Method, r.URL.Path, rec.status)
 	})
 }
 
-func authMiddleware(authSvc *auth.Service, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if authSvc == nil || !authSvc.IsAuthEnabled() {
-			next.ServeHTTP(w, r)
-			return
-		}
+// authKindKey records how a request was authenticated so handlers can tell a
+// router API key apart from a dashboard session.
+type authKindKey struct{}
 
+const (
+	authKindAPIKey  = "api_key"
+	authKindSession = "session"
+)
+
+func withAuthKind(r *http.Request, kind string) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), authKindKey{}, kind))
+}
+
+// authKindFrom returns the auth method stamped by authMiddleware, or "" when the
+// request never passed through it.
+func authKindFrom(r *http.Request) string {
+	kind, _ := r.Context().Value(authKindKey{}).(string)
+	return kind
+}
+
+// isProtectedPath lists every path that must present a credential. Static assets
+// and the SPA shell are deliberately excluded: the shell holds no data, and the
+// dashboard renders nothing until /api/auth/status says it is authenticated.
+func isProtectedPath(path string) bool {
+	switch {
+	case strings.HasPrefix(path, "/api/"), strings.HasPrefix(path, "/v1/"):
+		return true
+	case path == "/messages", path == "/messages/count_tokens", path == "/models":
+		return true
+	case strings.HasPrefix(path, "/models/"):
+		return true
+	}
+	return false
+}
+
+// isInferencePath lists the endpoints external clients reach with a router API
+// key. They accept either a key or a dashboard session. Every /v1 path is
+// included so a key holder hitting a typo'd route gets the router's own 404
+// instead of an authentication error.
+func isInferencePath(path string) bool {
+	if strings.HasPrefix(path, "/v1/") {
+		return true
+	}
+	switch path {
+	case "/api/chat/completions",
+		"/messages", "/messages/count_tokens",
+		"/models":
+		return true
+	}
+	return strings.HasPrefix(path, "/models/")
+}
+
+// hasValidRouterKey reports whether the request carries a live router API key.
+func hasValidRouterKey(ks *store.KeyStore, r *http.Request) bool {
+	if ks == nil {
+		return false
+	}
+	token := apiKeyFromRequest(r)
+	if token == "" && isInferencePath(r.URL.Path) {
+		token = strings.TrimSpace(r.URL.Query().Get("key"))
+	}
+	if token == "" {
+		return false
+	}
+	key, ok := ks.FindByKey(token)
+	return ok && key.IsActive
+}
+
+// hasValidSession reports whether the request carries a live dashboard session.
+func hasValidSession(authSvc *auth.Service, r *http.Request) bool {
+	if authSvc == nil || !authSvc.IsAuthEnabled() {
+		return false
+	}
+	token := ExtractSessionToken(r)
+	return token != "" && authSvc.ValidateSession(token)
+}
+
+func writeAuthError(w http.ResponseWriter, status int, message, kind string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"error": map[string]string{"message": message, "type": kind},
+	})
+}
+
+func authMiddleware(authSvc *auth.Service, ks *store.KeyStore, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 
-		// Public endpoints that never require session authentication
-		if strings.HasPrefix(path, "/api/auth/") ||
-			path == "/api/health" ||
-			path == "/callback" ||
-			strings.HasPrefix(path, "/api/oauth/") ||
-			strings.HasPrefix(path, "/v1/") ||
-			!strings.HasPrefix(path, "/api/") {
+		// Public surface: SPA assets, the health probe, and the auth bootstrap.
+		// /api/auth/setup is reachable but loopback-gated inside the handler.
+		if !isProtectedPath(path) || path == "/api/health" {
 			next.ServeHTTP(w, r)
 			return
 		}
 
-		// API key authenticated inference on /api/chat/completions
-		if path == "/api/chat/completions" {
-			authHeader := r.Header.Get("Authorization")
-			if strings.HasPrefix(authHeader, "Bearer ") {
-				token := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
-				if strings.HasPrefix(token, "lun-") {
-					next.ServeHTTP(w, r)
-					return
-				}
-			}
+		switch path {
+		case "/api/auth/status", "/api/auth/login", "/api/auth/logout", "/api/auth/setup":
+			next.ServeHTTP(w, r)
+			return
 		}
 
-		token := ExtractSessionToken(r)
-		if token == "" || !authSvc.ValidateSession(token) {
+		// Inference endpoints accept a router API key (external clients) or a
+		// dashboard session (playground). Anything else is rejected outright, so
+		// a made-up credential can never dispatch to a provider account.
+		if isInferencePath(path) {
+			if hasValidRouterKey(ks, r) {
+				next.ServeHTTP(w, withAuthKind(r, authKindAPIKey))
+				return
+			}
+			if hasValidSession(authSvc, r) {
+				next.ServeHTTP(w, withAuthKind(r, authKindSession))
+				return
+			}
+			writeAuthError(w, http.StatusUnauthorized,
+				"Missing or invalid API key. Provide Authorization: Bearer <key>.",
+				"authentication_error")
+			return
+		}
+
+		// Everything else is an administrative endpoint and requires a session.
+		if authSvc == nil || !authSvc.IsAuthEnabled() {
+			writeAuthError(w, http.StatusForbidden,
+				"Setup required: no master password is configured. Open the dashboard from localhost and set one.",
+				"setup_required")
+			return
+		}
+
+		if !hasValidSession(authSvc, r) {
+			writeAuthError(w, http.StatusUnauthorized,
+				"Authentication required. Please log in.",
+				"authentication_error")
+			return
+		}
+
+		next.ServeHTTP(w, withAuthKind(r, authKindSession))
+	})
+}
+
+// hostGuard blocks cross-site browser requests that do not come from an allowed
+// origin, and (when LUN_ALLOWED_HOSTS is set) enforces a strict Host allowlist as
+// DNS-rebinding protection. Command-line clients send no Origin header and stay
+// unaffected.
+func hostGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if origin := r.Header.Get("Origin"); origin != "" && !originAllowed(origin, r.Host) {
 			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusUnauthorized)
+			w.WriteHeader(http.StatusForbidden)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"error": map[string]string{
-					"message": "Authentication required. Please log in.",
-					"type":    "authentication_error",
+					"message": "Cross-site request blocked. Add this origin to LUN_ALLOWED_ORIGINS if it is legitimate.",
+					"type":    "invalid_request_error",
+				},
+			})
+			return
+		}
+
+		if strings.TrimSpace(os.Getenv("LUN_ALLOWED_HOSTS")) != "" && !hostAllowed(r.Host) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusMisdirectedRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error": map[string]string{
+					"message": "Unrecognized Host header. Add this hostname to LUN_ALLOWED_HOSTS.",
+					"type":    "invalid_request_error",
 				},
 			})
 			return
@@ -367,6 +486,93 @@ func authMiddleware(authSvc *auth.Service, next http.Handler) http.Handler {
 	})
 }
 
+func hostAllowed(hostHeader string) bool {
+	host := hostHeader
+	if h, _, err := net.SplitHostPort(hostHeader); err == nil {
+		host = h
+	}
+	host = strings.Trim(strings.ToLower(host), "[]")
+	if host == "" {
+		// HTTP/1.0 without a Host header; the browser cannot abuse it.
+		return true
+	}
+
+	if ip := net.ParseIP(host); ip != nil {
+		return true
+	}
+
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+
+	// Single-label machine names (http://mybox:20128) are not registrable domains,
+	// so they cannot be used for DNS rebinding.
+	if !strings.Contains(host, ".") {
+		return true
+	}
+
+	for _, allowed := range strings.Split(os.Getenv("LUN_ALLOWED_HOSTS"), ",") {
+		if strings.EqualFold(strings.TrimSpace(allowed), host) {
+			return true
+		}
+	}
+	return false
+}
+
+func originAllowed(origin, requestHost string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+
+	// Same origin as the request: always fine.
+	if strings.EqualFold(u.Host, requestHost) {
+		return true
+	}
+
+	host := strings.ToLower(u.Hostname())
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		// Allows a Vite dev server on another loopback port.
+		return true
+	}
+
+	for _, allowed := range strings.Split(os.Getenv("LUN_ALLOWED_ORIGINS"), ",") {
+		if strings.EqualFold(strings.TrimSpace(allowed), origin) {
+			return true
+		}
+	}
+	return false
+}
+
+func corsMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Vary", "Origin")
+
+		origin := r.Header.Get("Origin")
+		allowed := origin != "" && originAllowed(origin, r.Host)
+		if allowed {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, x-api-key, anthropic-version, anthropic-beta, X-Auth-Token, x-opencode-session, x-opencode-session-id")
+			w.Header().Set("Access-Control-Max-Age", "600")
+		}
+
+		if r.Method == http.MethodOptions {
+			if origin != "" && !allowed {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
 func spaHandler(distFS fs.FS) http.Handler {
 	fileServer := http.FileServerFS(distFS)
 
@@ -425,19 +631,4 @@ func serveIndex(w http.ResponseWriter, r *http.Request, distFS fs.FS) {
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = io.Copy(w, indexFile)
-}
-
-func corsMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, x-api-key, anthropic-version, anthropic-beta")
-
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-
-		next.ServeHTTP(w, r)
-	})
 }

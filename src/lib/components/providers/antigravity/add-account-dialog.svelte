@@ -42,6 +42,9 @@
 	// URI registered for this client ID, so a public domain is rejected. The
 	// exchange reuses whichever URI the authorize request used.
 	let oauthRedirectUri = $state<string | null>(null);
+	// CSRF binding for the OAuth flow. Issued by the backend and handed back on
+	// exchange; a missing or stale value intentionally fails closed.
+	let oauthState = $state<string | null>(null);
 
 	$effect(() => {
 		if (open && tab === 'oauth') {
@@ -50,7 +53,7 @@
 
 		if (!open) return;
 
-		const handleCallbackData = async (code: string, url?: string) => {
+		const handleCallbackData = async (code: string, url?: string, state?: string) => {
 			if (!code || submitting) return;
 			authCodeOrUrl = code;
 			try {
@@ -59,7 +62,11 @@
 				const redirectUri = url
 					? `${new URL(url).origin}/callback`
 					: (oauthRedirectUri ?? undefined);
-				await onAdd({ code, redirectUri });
+				await onAdd({
+					code,
+					redirectUri,
+					state: state ?? parseCallbackState(url) ?? oauthState ?? undefined
+				});
 				open = false;
 			} catch (e: unknown) {
 				error = e instanceof Error ? e.message : 'Error completing authorization';
@@ -70,7 +77,7 @@
 
 		const messageHandler = (ev: MessageEvent) => {
 			if (ev.data?.type === 'antigravity_oauth_callback' && ev.data?.code) {
-				handleCallbackData(ev.data.code, ev.data.url);
+				handleCallbackData(ev.data.code, ev.data.url, ev.data.state);
 			}
 		};
 
@@ -79,7 +86,7 @@
 			bc = new BroadcastChannel('antigravity_oauth');
 			bc.onmessage = (ev) => {
 				if (ev.data?.type === 'antigravity_oauth_callback' && ev.data?.code) {
-					handleCallbackData(ev.data.code, ev.data.url);
+					handleCallbackData(ev.data.code, ev.data.url, ev.data.state);
 				}
 			};
 		} catch {
@@ -99,6 +106,7 @@
 			authUrlLoading = true;
 			const res = await getAntigravityOAuthUrl();
 			oauthRedirectUri = res.redirectUri ?? null;
+			oauthState = res.state ?? null;
 			if (res.authUrl) {
 				authUrl = res.authUrl;
 			}
@@ -106,6 +114,19 @@
 			authUrl = buildClientOAuthUrl();
 		} finally {
 			authUrlLoading = false;
+		}
+	}
+
+	// A pasted callback URL carries both the code and the state that the backend
+	// issued for this sign-in attempt.
+	function parseCallbackState(raw?: string | null): string | null {
+		if (!raw) return null;
+		try {
+			const parsed = new URL(raw);
+			return parsed.searchParams.get('state');
+		} catch {
+			const match = /[?&]state=([^&]+)/.exec(raw);
+			return match ? decodeURIComponent(match[1]) : null;
 		}
 	}
 
@@ -133,7 +154,15 @@
 					error = 'Please paste the authorization code or full callback URL';
 					return;
 				}
-				await onAdd({ code: trimmed, redirectUri: oauthRedirectUri ?? undefined });
+				if (!oauthState && !parseCallbackState(trimmed)) {
+					error = 'Sign-in session expired. Close this dialog and start again.';
+					return;
+				}
+				await onAdd({
+					code: trimmed,
+					redirectUri: oauthRedirectUri ?? undefined,
+					state: parseCallbackState(trimmed) ?? oauthState ?? undefined
+				});
 			} else {
 				const raw = tokenOrJson.trim();
 				if (!raw) {

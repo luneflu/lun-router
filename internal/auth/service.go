@@ -22,6 +22,9 @@ type Config struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
+// MinPasswordLength is the shortest master password the service will accept.
+const MinPasswordLength = 8
+
 // Service manages password authentication and session tokens
 type Service struct {
 	mu           sync.RWMutex
@@ -94,8 +97,8 @@ func (s *Service) SetupPassword(password string) error {
 	}
 
 	password = strings.TrimSpace(password)
-	if len(password) < 4 {
-		return errors.New("password must be at least 4 characters")
+	if len(password) < MinPasswordLength {
+		return fmt.Errorf("password must be at least %d characters", MinPasswordLength)
 	}
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
@@ -140,8 +143,8 @@ func (s *Service) ChangePassword(currentPassword, newPassword string) error {
 	}
 
 	newPassword = strings.TrimSpace(newPassword)
-	if len(newPassword) < 4 {
-		return errors.New("new password must be at least 4 characters")
+	if len(newPassword) < MinPasswordLength {
+		return fmt.Errorf("new password must be at least %d characters", MinPasswordLength)
 	}
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
@@ -152,7 +155,20 @@ func (s *Service) ChangePassword(currentPassword, newPassword string) error {
 	s.config.PasswordHash = string(hash)
 	s.config.UpdatedAt = time.Now().UTC()
 
+	// Changing the password must invalidate every existing session, otherwise a
+	// stolen session token survives the rotation that was meant to revoke it.
+	s.sessions = make(map[string]time.Time)
+	_ = s.saveSessionsLocked()
+
 	return s.saveLocked()
+}
+
+// RevokeAllSessions drops every active session token.
+func (s *Service) RevokeAllSessions() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessions = make(map[string]time.Time)
+	_ = s.saveSessionsLocked()
 }
 
 // CreateSession generates a secure random 64-character session token

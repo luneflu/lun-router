@@ -16,18 +16,20 @@ import (
 type AntigravityHandler struct {
 	client     *antigravity.Client
 	modelStore *store.ModelStore
+	states     *oauthStateStore
 }
 
 func NewAntigravityHandler(client *antigravity.Client, ms *store.ModelStore) *AntigravityHandler {
 	return &AntigravityHandler{
 		client:     client,
 		modelStore: ms,
+		states:     newOAuthStateStore(),
 	}
 }
 
 // GET /api/providers/antigravity/accounts
 func (h *AntigravityHandler) ListAccounts(w http.ResponseWriter, r *http.Request) {
-	accounts := h.client.Store().List()
+	accounts := antigravity.SanitizedAccounts(h.client.Store().List())
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"accounts": accounts,
@@ -44,6 +46,7 @@ func (h *AntigravityHandler) CreateAccount(w http.ResponseWriter, r *http.Reques
 		RefreshToken string `json:"refreshToken"`
 		Code         string `json:"code"`
 		RedirectURI  string `json:"redirectUri"`
+		State        string `json:"state"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
@@ -56,24 +59,34 @@ func (h *AntigravityHandler) CreateAccount(w http.ResponseWriter, r *http.Reques
 	// Flow 1: OAuth code exchange
 	if payload.Code != "" {
 		code := strings.TrimSpace(payload.Code)
-		// Extract code and redirectUri if user pasted a full callback URL
+		state := strings.TrimSpace(payload.State)
+
+		// Extract code/state/redirectUri if the user pasted a full callback URL.
 		if strings.Contains(code, "code=") {
 			if u, err := url.Parse(code); err == nil && u.Host != "" {
 				if payload.RedirectURI == "" {
 					payload.RedirectURI = fmt.Sprintf("%s://%s%s", u.Scheme, u.Host, u.Path)
 				}
-				code = u.Query().Get("code")
-			} else {
-				parts := strings.Split(code, "code=")
-				if len(parts) > 1 {
-					sub := parts[1]
-					if idx := strings.Index(sub, "&"); idx != -1 {
-						code = sub[:idx]
-					} else {
-						code = sub
-					}
+				q := u.Query()
+				code = q.Get("code")
+				if state == "" {
+					state = q.Get("state")
 				}
+			} else {
+				code, state = splitCallbackParams(code, state)
 			}
+		}
+
+		// The state must have been issued by this router and may only be used
+		// once. This is what stops a third party from grafting their Google
+		// account onto this installation.
+		if !h.states.consume(state) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"error": "Invalid or expired OAuth state. Restart the sign-in flow from the Add Account dialog.",
+			})
+			return
 		}
 
 		acc, err := h.client.ExchangeCode(r.Context(), code, payload.RedirectURI)
@@ -86,7 +99,7 @@ func (h *AntigravityHandler) CreateAccount(w http.ResponseWriter, r *http.Reques
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(acc)
+		_ = json.NewEncoder(w).Encode(acc.Sanitized())
 		return
 	}
 
@@ -137,7 +150,28 @@ func (h *AntigravityHandler) CreateAccount(w http.ResponseWriter, r *http.Reques
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(acc)
+	_ = json.NewEncoder(w).Encode(acc.Sanitized())
+}
+
+// splitCallbackParams pulls code and state out of a bare "code=...&state=..."
+// fragment (what users get when they copy only the query string).
+func splitCallbackParams(raw, state string) (string, string) {
+	code := raw
+	if idx := strings.Index(code, "code="); idx != -1 {
+		code = code[idx+len("code="):]
+	}
+	if idx := strings.Index(code, "&"); idx != -1 {
+		if state == "" {
+			if s := strings.Index(code[idx:], "state="); s != -1 {
+				state = code[idx+s+len("state="):]
+				if amp := strings.Index(state, "&"); amp != -1 {
+					state = state[:amp]
+				}
+			}
+		}
+		code = code[:idx]
+	}
+	return code, state
 }
 
 // PUT /api/providers/antigravity/accounts/{id}
@@ -211,14 +245,36 @@ func (h *AntigravityHandler) GetOAuthURL(w http.ResponseWriter, r *http.Request)
 	// Google rejects any host that is not registered for it, such as a
 	// reverse-proxied domain. The caller's value still wins when it names one.
 	redirectURI := h.client.AuthRedirectURI(r.URL.Query().Get("redirect_uri"))
-	state := r.URL.Query().Get("state")
+
+	// Always bind the authorize request to a state this router will verify on the
+	// way back. A state supplied by the caller is registered too, but it is still
+	// single-use and must be returned verbatim.
+	state := strings.TrimSpace(r.URL.Query().Get("state"))
+	if state == "" {
+		generated, err := h.states.issue()
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Failed to create OAuth state"})
+			return
+		}
+		state = generated
+	} else if !h.states.register(state) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Invalid OAuth state"})
+		return
+	}
+
 	authURL := h.client.BuildAuthURL(redirectURI, state)
 
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(map[string]string{
 		"authUrl":     authURL,
 		"clientId":    antigravity.ClientID(),
 		"redirectUri": redirectURI,
+		"state":       state,
 	})
 }
 

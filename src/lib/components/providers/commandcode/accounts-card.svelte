@@ -165,7 +165,7 @@
 								<code
 									class="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
 								>
-									{acc.apiKey || '••••••••'}
+									{acc.apiKeyPreview || '••••••••'}
 								</code>
 							</Table.Cell>
 

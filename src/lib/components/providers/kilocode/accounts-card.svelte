@@ -173,7 +173,7 @@
 
 							<Table.Cell class="py-3">
 								<code class="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
-									{acc.accessToken || '••••••••'}
+									{acc.tokenPreview || '••••••••'}
 								</code>
 							</Table.Cell>
 

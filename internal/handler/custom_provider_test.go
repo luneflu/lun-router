@@ -124,7 +124,9 @@ func setupTestCustomProviderEnvironment(t *testing.T) (*customprovider.Store, *s
 	t.Cleanup(upstreamServer.Close)
 
 	cpClient := customprovider.NewClient()
-	router := NewRouterWithCustomProviders(ks, ms, nil, nil, nil, nil, nil, cpStore, cpClient, nil, nil, nil, nil, nil)
+	authSvc, sessionToken := newTestAuthService(t)
+	inner := NewRouterWithCustomProviders(ks, ms, nil, nil, nil, nil, nil, cpStore, cpClient, nil, nil, nil, authSvc, nil)
+	router := withDashboardSession(inner, sessionToken)
 
 	// Save active test key into context/headers for requests
 	_ = key
